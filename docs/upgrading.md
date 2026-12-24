@@ -35,6 +35,12 @@ carry the `signozspanmapper` and `signozllmpricing` processors, which SigNoz
 configures over OpAMP. `scripts/validate.sh` checks both collector configs for
 them.
 
+The numbers no longer look alike: collector v0.144.20 was followed by v0.166.0,
+which takes its number from the upstream OpenTelemetry Collector.
+
+SigNoz's own CI has started running against ClickHouse 26.8 as well, as a check
+that is allowed to fail. That is a sign of where the pin goes next, not support.
+
 The collector configs in this repo set a floor of their own: collector
 **v0.144.15**, because their logs pipeline runs `signozlogsnormalizer`.
 
@@ -90,6 +96,9 @@ required ClickHouse version change.
 ```bash
 make backup
 ```
+
+If it says ClickHouse is running without the `backups` disk, restart ClickHouse
+once as it asks and run it again.
 
 Non-negotiable. Schema migrations run forward only — there is no `migrate down`
 in the deployment path, so the backup is your rollback.

@@ -38,6 +38,15 @@
     -->
     <remote_servers>
         <cluster>
+            <!--
+              How the nodes authenticate to each other. Without it they
+              connect as `default` with no password, a user the image removes
+              once CLICKHOUSE_USER is set, and every query that reaches
+              another replica fails, the schema migrator's first. With it a
+              query runs on the other node as the user who sent it. Any value
+              works as long as all nodes share it.
+            -->
+            <secret from_env="CLICKHOUSE_PASSWORD"/>
             <shard>
                 <internal_replication>true</internal_replication>
                 <replica>
@@ -61,6 +70,23 @@
         <cleanup_delay_period>604800</cleanup_delay_period>
         <task_max_lifetime>604800</task_max_lifetime>
     </distributed_ddl>
+
+    <!--
+      Where scripts/backup.sh and restore.sh put native BACKUPs. It has to be
+      here from startup: ClickHouse picks up a new disk on SYSTEM RELOAD
+      CONFIG, but reads backups.allowed_disk only once, when it starts.
+    -->
+    <storage_configuration>
+        <disks>
+            <backups>
+                <type>local</type>
+                <path>/var/lib/clickhouse/backups/</path>
+            </backups>
+        </disks>
+    </storage_configuration>
+    <backups>
+        <allowed_disk>backups</allowed_disk>
+    </backups>
 
     <!--
       Bound ClickHouse's own system logs; on a busy cluster they otherwise
@@ -111,4 +137,10 @@
     <error_log>
         <ttl>event_date + INTERVAL 1 DAY DELETE</ttl>
     </error_log>
+    <query_metric_log>
+        <ttl>event_date + INTERVAL 1 DAY DELETE</ttl>
+    </query_metric_log>
+    <background_schedule_pool_log>
+        <ttl>event_date + INTERVAL 1 DAY DELETE</ttl>
+    </background_schedule_pool_log>
 </clickhouse>

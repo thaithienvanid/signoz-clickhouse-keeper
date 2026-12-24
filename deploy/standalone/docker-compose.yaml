@@ -170,6 +170,10 @@ services:
       # To restrict browser origins, set a comma-separated list of
       # scheme://host[:port] values (a bare "*" fails config validation):
       #   SIGNOZ_GLOBAL_ALLOWED__ORIGINS: https://signoz.example.com
+      # SigNoz refuses to create, edit or test a notification channel whose
+      # address is private, loopback or link-local. To alert to an internal
+      # service, list its hosts, IPs or CIDRs, comma-separated:
+      #   SIGNOZ_ALERTMANAGER_SIGNOZ_EGRESS_ALLOW__LIST: hooks.internal,10.0.0.0/24
     healthcheck:
       test: ["CMD", "wget", "--spider", "-q", "http://localhost:8080/api/v1/health"]
       interval: 30s
@@ -215,6 +219,9 @@ services:
       LOW_CARDINAL_EXCEPTION_GROUPING: ${LOW_CARDINAL_EXCEPTION_GROUPING:-false}
       MEMORY_LIMITER_MIB: ${MEMORY_LIMITER_MIB:-1600}
       MEMORY_LIMITER_SPIKE_MIB: ${MEMORY_LIMITER_SPIKE_MIB:-320}
+      # Go does not read the container's memory limit. Without this the heap
+      # can outgrow it between two memory_limiter checks and be OOM-killed.
+      GOMEMLIMIT: ${MEMORY_LIMITER_MIB:-1600}MiB
     # The collector image is debian:bookworm-slim, which ships neither wget nor
     # curl — the usual `wget --spider` health check fails with "executable not
     # found" and the container is marked unhealthy while it is actually fine.

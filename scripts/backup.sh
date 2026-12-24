@@ -13,8 +13,8 @@
 #   MANIFEST.txt     image digests and the ClickHouse backup names
 #
 # ClickHouse is backed up online with BACKUP ... TO Disk(), so the stack keeps
-# running. That needs a backup disk configured — the script adds one on the
-# fly if it is missing and tells you how to make it permanent.
+# running. That needs the `backups` disk from clickhouse/config.d/, which is
+# checked first, before anything is stopped or written.
 #
 # The config archive contains .env and therefore your ClickHouse and Postgres
 # passwords. Encrypt it before it leaves the host:
@@ -53,6 +53,32 @@ set -a
 . "${STACK_DIR}/.env"
 set +a
 
+CH="${CH_CONTAINERS[0]}"
+ch_query() {
+    docker exec "$CH" clickhouse-client \
+        --user "${CLICKHOUSE_USER}" --password "${CLICKHOUSE_PASSWORD}" \
+        --query "$1"
+}
+
+# Checked before anything is stopped or written. BACKUP needs
+# backups.allowed_disk, which ships in clickhouse/config.d/ but is read only
+# when ClickHouse starts, so a server started before that file had it refuses.
+# The table does not exist: the error says whether the disk was accepted.
+probe="$(ch_query "BACKUP TABLE system.backup_probe TO Disk('backups', 'probe.zip')" 2>&1 || true)"
+case "$probe" in
+    *UNKNOWN_TABLE*) ;;
+    *INVALID_CONFIG_PARAMETER*)
+        cat >&2 <<MSG
+error: ClickHouse is running without the 'backups' disk.
+It is in ${STACK_DIR}/clickhouse/config.d/, and ClickHouse reads it only at
+startup. Restart ClickHouse once, wait for it to be healthy, and try again:
+
+  docker restart ${CH}
+MSG
+        exit 1 ;;
+    *) echo "error: cannot run a backup in ${CH}:" >&2; echo "$probe" >&2; exit 1 ;;
+esac
+
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 DEST="${OUTPUT_ROOT}/${STACK}-${STAMP}"
 mkdir -p "${DEST}/clickhouse"
@@ -89,29 +115,6 @@ fi
 
 # ── ClickHouse ───────────────────────────────────────────────────────────────
 echo "==> clickhouse"
-CH="${CH_CONTAINERS[0]}"
-ch_query() {
-    docker exec "$CH" clickhouse-client \
-        --user "${CLICKHOUSE_USER}" --password "${CLICKHOUSE_PASSWORD}" \
-        --query "$1"
-}
-
-# BACKUP TO Disk() needs a disk in backups.allowed_disk. Add it at runtime if
-# the operator has not made it permanent yet.
-if ! ch_query "SELECT 1 FROM system.disks WHERE name = 'backups'" | grep -q 1; then
-    echo "    no 'backups' disk configured — adding one for this run"
-    docker exec "$CH" sh -c 'mkdir -p /var/lib/clickhouse/backups && cat > /etc/clickhouse-server/config.d/backups.xml <<XML
-<clickhouse>
-    <storage_configuration><disks><backups>
-        <type>local</type>
-        <path>/var/lib/clickhouse/backups/</path>
-    </backups></disks></storage_configuration>
-    <backups><allowed_disk>backups</allowed_disk></backups>
-</clickhouse>
-XML'
-    ch_query "SYSTEM RELOAD CONFIG"
-    echo "    (make it permanent by adding that file to ${STACK_DIR}/clickhouse/config.d/)"
-fi
 
 : > "${DEST}/MANIFEST.txt"
 {
@@ -134,7 +137,7 @@ for line in sys.stdin:
     echo "clickhouse backups:"
 } >> "${DEST}/MANIFEST.txt"
 
-for db in signoz_traces signoz_metrics signoz_logs signoz_metadata signoz_meter signoz_analytics; do
+for db in signoz_traces signoz_metrics signoz_logs signoz_metadata signoz_meter signoz_analytics signoz_audit; do
     if ! ch_query "EXISTS DATABASE ${db}" | grep -q 1; then
         echo "    ${db}: absent, skipping"
         continue

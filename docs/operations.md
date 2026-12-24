@@ -139,19 +139,11 @@ Postgres.
 
 ### ClickHouse backups are online
 
-`BACKUP ... TO Disk()` runs against a live server; no downtime. The script adds
-a `backups` disk at runtime if one is not configured and tells you how to make
-it permanent. To keep it, add to `deploy/<stack>/clickhouse/config.d/`:
-
-```xml
-<clickhouse>
-    <storage_configuration><disks><backups>
-        <type>local</type>
-        <path>/var/lib/clickhouse/backups/</path>
-    </backups></disks></storage_configuration>
-    <backups><allowed_disk>backups</allowed_disk></backups>
-</clickhouse>
-```
+`BACKUP ... TO Disk()` runs against a live server; no downtime. It writes
+through the `backups` disk in `deploy/<stack>/clickhouse/config.d/`. ClickHouse
+reads that setting only at startup, so a server that has been running since
+before the file had it needs one `docker restart` first. `backup.sh` checks
+before it stops or writes anything, and prints the command.
 
 For off-host backups at scale, look at
 [`clickhouse-backup`](https://github.com/Altinity/clickhouse-backup), which does
@@ -209,6 +201,13 @@ MEMORY_LIMITER_MIB=1600        # ~80% of COLLECTOR_MEMORY_LIMIT
 MEMORY_LIMITER_SPIKE_MIB=320
 ```
 
+The compose files also pass `MEMORY_LIMITER_MIB` to the collector as
+`GOMEMLIMIT`. Go does not read the container's memory limit, and
+`memory_limiter` only checks once a second, so without it a burst can outgrow
+the container between two checks. Under `dev` limits at 2,000 per second per
+signal, the collector was OOM-killed and lost data in 2 of 3 runs without
+`GOMEMLIMIT`, and in 0 of 3 with it.
+
 `memory_limiter` must stay first in every pipeline — it can only shed load it
 sees before anything else has buffered it.
 
@@ -227,9 +226,9 @@ memory longer.
 
 ### ClickHouse
 
-Drop-ins go in `deploy/<stack>/clickhouse/config.d/`. Start with a `<profiles>`
-override; the defaults are tuned for general use, not for append-heavy
-observability data.
+Query settings (`<profiles>`) go in a `users.d/` drop-in. ClickHouse silently
+ignores them in `config.d/`, which is for server settings. Add a `volumes` line
+that mounts the file as `/etc/clickhouse-server/users.d/tuning.xml`:
 
 ```xml
 <clickhouse>
@@ -238,12 +237,6 @@ observability data.
         <max_memory_usage>10000000000</max_memory_usage>
         <max_bytes_before_external_group_by>5000000000</max_bytes_before_external_group_by>
     </default></profiles>
-
-    <!-- Repeated dashboard queries are a good fit for the query cache -->
-    <query_cache>
-        <max_size_in_bytes>1073741824</max_size_in_bytes>
-        <max_entries>1024</max_entries>
-    </query_cache>
 </clickhouse>
 ```
 

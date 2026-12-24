@@ -151,8 +151,8 @@ up -d --wait` will therefore either come up clean or fail loudly.
 |---|---|---|
 | `clickhouse/clickhouse-server` | `25.12.5` | **Hard requirement.** See below. |
 | `clickhouse/clickhouse-keeper` | `25.12.5` | Must match the server |
-| `signoz/signoz` | `v0.149.0` | Latest release |
-| `signoz/signoz-otel-collector` | `v0.144.15` | Latest release; also supplies the schema migrator |
+| `signoz/signoz` | `v0.157.2` | Latest release |
+| `signoz/signoz-otel-collector` | `v0.166.0` | Latest release; also supplies the schema migrator |
 | `postgres` (HA) | `16-alpine` | Metastore |
 | `nginx` (HA) | `1.30-alpine` | Load balancer |
 
@@ -253,6 +253,7 @@ mistyped environment variable or a config the collector rejects at load time.
 It then runs three minutes of load with dashboard queries (`make load`) and
 fails if any container was OOM-killed or restarted (`make footprint`), so the
 measured footprints below are re-checked on every push.
+Last, it backs the stack up, restores it, and runs the smoke test again.
 
 ---
 

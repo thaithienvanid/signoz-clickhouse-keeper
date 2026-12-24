@@ -34,9 +34,9 @@ jobs:
       # the runbook was checked against.
       - name: Install foundryctl
         env:
-          FOUNDRY_VERSION: v0.5.0
+          FOUNDRY_VERSION: v0.6.0
           # sha256 of foundry_linux_amd64.tar.gz, from the release's
-          # foundry_0.5.0_checksums.txt. Pinned here rather than read from
+          # foundry_0.6.0_checksums.txt. Pinned here rather than read from
           # that file at run time: the file comes from the same release, so
           # it would catch corruption but not a release that changes under the
           # same tag. Bump it together with FOUNDRY_VERSION.
@@ -130,6 +130,15 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$rc"
+
+      # A rollback depends on these two scripts, and only running them shows
+      # that ClickHouse accepts the backup disk. The smoke test afterwards
+      # proves the restored stack still ingests and answers.
+      - name: Backup and restore
+        run: |
+          ./scripts/backup.sh standalone
+          ./scripts/restore.sh standalone backups/standalone-* --yes
+          ./scripts/smoke-test.sh standalone
 
       - name: Diagnostics on failure
         if: failure()

@@ -1,5 +1,110 @@
 # Changelog
 
+## 2026-12-24 — SigNoz v0.157.2 and collector v0.166.0; backups and HA fixed
+
+### Before you upgrade
+
+- **Restart ClickHouse once before the pre-upgrade backup.** `make backup`
+  could not back up ClickHouse on 25.12.5 (see *Fixed*). After pulling this
+  revision, run `docker restart signoz-clickhouse` (HA: `signoz-clickhouse-1`),
+  wait for it to be healthy, then `make backup`. **Check older backups:** one
+  without `.zip` files in `clickhouse/` holds no telemetry.
+- **Metastore migrations 144–156 run on startup, and none can be reversed.**
+  Most add permission tuples. The ones that rewrite your data:
+  - 145 converts alert rules from the v1 schema to v2alpha1. A rule that could
+    never have fired is migrated as disabled, and one whose routing does not
+    match its channels is left at v1. Both are logged by the `signoz`
+    container (`migrating rule as disabled`, `leaving rule at v1`).
+  - 144, 148 and 151 rewrite Jira settings, related links and the default
+    Microsoft Teams templates in notification channels.
+  - 147 removes quick filters SigNoz no longer supports.
+  - 156 renames `pipeline` permissions to `log-pipeline`, custom roles
+    included.
+- **Alerting to an internal address needs an allow-list (v0.156.0).** SigNoz
+  now refuses to create, edit or test a notification channel whose address is
+  private, loopback or link-local. Existing channels keep delivering. The
+  setting is a comment in both compose files; see
+  [standalone.md](docs/standalone.md#alerting-to-an-internal-address).
+- **Notification channels no longer follow redirects (v0.156.0).** A webhook
+  that relies on one, such as `http` to `https`, stops delivering, existing
+  channels included. Point it at the final URL.
+- **ClickHouse SQL panels and alerts are validated (v0.156.0).** SQL that
+  SigNoz's parser rejects now fails instead of only being logged, and that
+  includes some valid SQL, such as `ORDER BY x NULLS LAST`. Before upgrading,
+  look for `clickhouse sql is not valid` in the `signoz` logs. To opt out, set
+  `SIGNOZ_FLAGGER_CONFIG_BOOLEAN_REJECT__INVALID__CLICKHOUSESQL=false`.
+- **Old API endpoints return 404 (v0.156.0).** This hits scripts, not the UI:
+  `/api/v3/query_range`, `/api/v4/query_range`, the v3 autocomplete endpoints
+  and `/api/v1/channels`. Use `/api/v5/query_range`, `/api/v1/fields/*` and
+  `/api/v2/notification_channels`. `/api/v1/rules` is gone; use
+  `/api/v3/rules`.
+- **Upgrade every collector, including any outside this repo.** After metrics
+  migration 1012, collectors older than v0.144.17 can no longer write metric
+  metadata. They log an error, and samples, traces and logs still arrive.
+
+### Versions
+
+- **`signoz/signoz` `v0.149.0` → `v0.157.2`.**
+- **`signoz/signoz-otel-collector` `v0.144.15` → `v0.166.0`.** The number jumps
+  because it now follows the upstream OpenTelemetry Collector version.
+  - Logs migrations 2003–2008 add an `event_name` column and JSON copies of log
+    attributes with their indexes, which cost some extra disk per log record.
+    Metrics 1012 and meter 6 change column types without rewriting data.
+  - A new `signoz_audit` database. Audit logs are an enterprise feature, so it
+    stays empty here.
+  - The logs and traces exporters no longer drop data older than 15 days. Both
+    collector configs already do that with `filter/drop_stale`; it is now the
+    only thing that does.
+- **`foundryctl` `v0.5.0` → `v0.6.0`**, in CI and in `docs/foundry.md`. Its
+  compose templates did not change.
+- **Unchanged on purpose:**
+  - **ClickHouse and Keeper `25.12.5`.** Foundry still requires exactly this
+    version. SigNoz has started testing against ClickHouse 26.8, but as a check
+    that is allowed to fail, so it is not supported yet.
+  - **`postgres` `16-alpine`** (16.16) and **`nginx` `1.30-alpine`** (1.30.9).
+    `make pull` fetches the current patch releases. A Postgres major version
+    needs a data-directory upgrade, and Foundry still ships 16.
+  - **`actions/checkout@v7`** and the histogram-quantile UDF `v0.0.1`.
+
+### Fixed
+
+- **`make backup` failed at ClickHouse on every stack without a permanent
+  `backups` disk**, which was the default. The script added the disk at
+  runtime, but ClickHouse reads `backups.allowed_disk` only at startup, so
+  every `BACKUP` was refused, after SigNoz had already been stopped for the
+  metastore copy. The disk now ships in both stacks' ClickHouse config, and
+  `backup.sh` and `restore.sh` check it before they touch anything. CI now
+  runs a backup and restore on every push.
+- **A fresh HA stack never got past the schema migrator.** The ClickHouse nodes
+  logged in to each other as `default`, a user the image removes once
+  `CLICKHOUSE_USER` is set, so every query that reached another replica failed
+  with `default: Authentication failed`. `cluster.xml` now sets a cluster
+  `<secret>`, taken from `CLICKHOUSE_PASSWORD`; there is nothing to add to
+  `.env`.
+- **`make STACK=ha restore` silently broke replication.** It restored on
+  `clickhouse-1` only, which gave that node's tables new Keeper paths. Node 1
+  and nodes 2 and 3 then each kept their own new data. `restore.sh` now
+  restores on every node. If you have ever restored an HA stack, run
+  `make STACK=ha replication-status` and look for fewer than 3 active replicas.
+- The HA smoke test's replica-identity check could never pass: it counted
+  names in a table that lists only the local node.
+- `backup.sh` includes the new `signoz_audit` database.
+- `docs/operations.md` put query settings in `config.d/`, where ClickHouse
+  ignores them. They belong in `users.d/`. Its query-cache example is gone:
+  SigNoz never turns that cache on, so sizing it did nothing.
+
+### Improved
+
+- **The collector survives bursts it used to be OOM-killed by.** Both stacks
+  now set `GOMEMLIMIT` from `MEMORY_LIMITER_MIB`; there is nothing to add to
+  `.env`. Under `dev` limits at 2,000 spans, logs and metric points per second
+  each, for 40 seconds, the collector was OOM-killed and lost data in 2 of 3
+  runs without it, and in 0 of 3 with it.
+- **Two more ClickHouse log tables expire after a day:** `query_metric_log` and
+  `background_schedule_pool_log`, which had no limit. ClickHouse keeps the old
+  copy of a table whose TTL changes, renamed with a `_0` suffix. Drop it if you
+  want the space back.
+
 ## 2026-11-10 — A `dev` sizing profile, measured footprints, and less Keeper logging
 
 ### Before you upgrade
