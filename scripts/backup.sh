@@ -138,7 +138,10 @@ for line in sys.stdin:
 } >> "${DEST}/MANIFEST.txt"
 
 for db in signoz_traces signoz_metrics signoz_logs signoz_metadata signoz_meter signoz_analytics signoz_audit; do
-    if ! ch_query "EXISTS DATABASE ${db}" | grep -q 1; then
+    # Assigned first, so that a failed query stops the backup rather than
+    # passing for a database that does not exist.
+    exists="$(ch_query "EXISTS DATABASE ${db}")"
+    if [ "$exists" != 1 ]; then
         echo "    ${db}: absent, skipping"
         continue
     fi

@@ -121,7 +121,7 @@ fi
 # SigNoz backend both default to that exact name.
 head_ "ClickHouse cluster name"
 for f in deploy/standalone/clickhouse/config.d/signoz.xml deploy/ha/clickhouse/config.d/cluster.xml; do
-    if xmllint --xpath 'boolean(/clickhouse/remote_servers/cluster)' "$f" 2>/dev/null | grep -q true; then
+    if [ "$(xmllint --xpath 'boolean(/clickhouse/remote_servers/cluster)' "$f" 2>/dev/null)" = true ]; then
         pass "$f declares <remote_servers><cluster>"
     else
         fail "$f must declare a cluster literally named 'cluster'"

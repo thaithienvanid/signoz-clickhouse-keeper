@@ -84,7 +84,7 @@ case "$code" in
         ;;
     *)
         # Already set up is a normal, idempotent outcome.
-        if printf '%s' "$resp" | grep -qi 'self-registration is disabled\|already'; then
+        if grep -qi 'self-registration is disabled\|already' <<< "$resp"; then
             echo "already bootstrapped — nothing to do"
             exit 0
         fi

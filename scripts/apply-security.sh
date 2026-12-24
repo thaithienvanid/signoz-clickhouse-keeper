@@ -63,7 +63,7 @@ done
 # tls and mtls both define receivers.otlp.*.tls; mtls is a superset, so
 # applying both just means the later one wins — confusing rather than broken,
 # but worth refusing outright.
-if printf '%s\n' "$@" | grep -qx tls && printf '%s\n' "$@" | grep -qx mtls; then
+if [[ " $* " == *" tls "* && " $* " == *" mtls "* ]]; then
     echo "error: 'mtls' already includes everything in 'tls' — pick one" >&2
     exit 1
 fi
