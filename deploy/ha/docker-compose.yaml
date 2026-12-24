@@ -297,6 +297,13 @@ services:
     <<: *signoz
     container_name: signoz-2
     hostname: signoz-2
+    # Both backends migrate Postgres when they start. On an empty database they
+    # race to create the migration table, the loser exits, and `up` stops
+    # before the collectors and load balancer. So signoz-1 goes first.
+    depends_on:
+      postgres: {condition: service_healthy}
+      schema-migrator: {condition: service_completed_successfully}
+      signoz-1: {condition: service_healthy}
 
   # ── Ingestion tier ────────────────────────────────────────────────────────
   # Each collector holds its OpAMP session with a different backend so a single

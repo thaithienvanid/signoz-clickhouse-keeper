@@ -81,6 +81,10 @@
   with `default: Authentication failed`. `cluster.xml` now sets a cluster
   `<secret>`, taken from `CLICKHOUSE_PASSWORD`; there is nothing to add to
   `.env`.
+- **A fresh HA stack could stop halfway through `up`.** Both SigNoz backends
+  migrated the empty Postgres at once; when they collided, one exited and
+  Compose never started the collectors or load balancer. `signoz-2` now waits
+  for `signoz-1` to be healthy.
 - **`make STACK=ha restore` silently broke replication.** It restored on
   `clickhouse-1` only, which gave that node's tables new Keeper paths. Node 1
   and nodes 2 and 3 then each kept their own new data. `restore.sh` now
@@ -88,6 +92,7 @@
   `make STACK=ha replication-status` and look for fewer than 3 active replicas.
 - The HA smoke test's replica-identity check could never pass: it counted
   names in a table that lists only the local node.
+- `restore.sh` waits for SigNoz to be healthy before it reports success.
 - `backup.sh` includes the new `signoz_audit` database.
 - `docs/operations.md` put query settings in `config.d/`, where ClickHouse
   ignores them. They belong in `users.d/`. Its query-cache example is gone:
