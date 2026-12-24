@@ -355,9 +355,10 @@ if [ "$STACK" = "ha" ]; then
         fail "${lagging} replica(s) lagging more than 60s"
     fi
 
-    distinct=$(ch_query "SELECT uniqExact(replica_name) FROM system.replicas")
+    # system.replicas lists only the local node's replicas, so ask every node.
+    distinct=$(ch_query "SELECT uniqExact(substitution) FROM clusterAllReplicas('cluster', system.macros) WHERE macro = 'replica'")
     if [ "${distinct:-0}" -ge 3 ] 2>/dev/null; then
-        pass "3 distinct replica identities registered in Keeper"
+        pass "3 distinct replica identities across the cluster"
     else
         fail "expected 3 distinct replica names, found ${distinct:-0} — check the macros-N.xml mounts"
     fi

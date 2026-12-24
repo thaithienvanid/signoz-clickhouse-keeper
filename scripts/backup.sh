@@ -13,8 +13,8 @@
 #   MANIFEST.txt     image digests and the ClickHouse backup names
 #
 # ClickHouse is backed up online with BACKUP ... TO Disk(), so the stack keeps
-# running. That needs a backup disk configured — the script adds one on the
-# fly if it is missing and tells you how to make it permanent.
+# running. That needs the `backups` disk from clickhouse/config.d/, which is
+# checked first, before anything is stopped or written.
 #
 # The config archive contains .env and therefore your ClickHouse and Postgres
 # passwords. Encrypt it before it leaves the host:
@@ -53,6 +53,32 @@ set -a
 . "${STACK_DIR}/.env"
 set +a
 
+CH="${CH_CONTAINERS[0]}"
+ch_query() {
+    docker exec "$CH" clickhouse-client \
+        --user "${CLICKHOUSE_USER}" --password "${CLICKHOUSE_PASSWORD}" \
+        --query "$1"
+}
+
+# Checked before anything is stopped or written. BACKUP needs
+# backups.allowed_disk, which ships in clickhouse/config.d/ but is read only
+# when ClickHouse starts, so a server started before that file had it refuses.
+# The table does not exist: the error says whether the disk was accepted.
+probe="$(ch_query "BACKUP TABLE system.backup_probe TO Disk('backups', 'probe.zip')" 2>&1 || true)"
+case "$probe" in
+    *UNKNOWN_TABLE*) ;;
+    *INVALID_CONFIG_PARAMETER*)
+        cat >&2 <<MSG
+error: ClickHouse is running without the 'backups' disk.
+It is in ${STACK_DIR}/clickhouse/config.d/, and ClickHouse reads it only at
+startup. Restart ClickHouse once, wait for it to be healthy, and try again:
+
+  docker restart ${CH}
+MSG
+        exit 1 ;;
+    *) echo "error: cannot run a backup in ${CH}:" >&2; echo "$probe" >&2; exit 1 ;;
+esac
+
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 DEST="${OUTPUT_ROOT}/${STACK}-${STAMP}"
 mkdir -p "${DEST}/clickhouse"
@@ -71,14 +97,29 @@ echo "==> metastore"
 if [ "$STACK" = "standalone" ]; then
     # SQLite cannot be copied safely from under a running writer: in WAL mode
     # the committed state is split between signoz.db and its -wal sidecar, so
-    # copying the .db alone yields a torn snapshot that may not even open.
-    # Stopping SigNoz checkpoints and closes the database first. Ingestion is
+    # copying the .db alone yields an old snapshot. Stop SigNoz first, but do
+    # not rely on that alone: a stop with a request in flight can leave the
+    # -wal behind. So take both files and merge them here. Ingestion is
     # unaffected — the collector writes to ClickHouse, not here — so the only
     # cost is a few seconds without the UI.
     echo "    stopping SigNoz briefly for a consistent SQLite snapshot"
     docker compose -f "${STACK_DIR}/docker-compose.yaml" stop "$SIGNOZ_CONTAINER" >/dev/null
-    docker cp "${SIGNOZ_CONTAINER}:/var/lib/signoz/signoz.db" "${DEST}/metastore-signoz.db"
+    copied=true
+    docker cp "${SIGNOZ_CONTAINER}:/var/lib/signoz/." "${DEST}/metastore.tmp" >/dev/null || copied=false
     docker compose -f "${STACK_DIR}/docker-compose.yaml" start "$SIGNOZ_CONTAINER" >/dev/null
+    [ "$copied" = true ] || { echo "error: could not copy the SQLite metastore" >&2; exit 1; }
+    python3 - "${DEST}/metastore.tmp/signoz.db" <<'PY'
+import sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+    sys.exit("error: the copied SQLite metastore is damaged")
+if db.execute("SELECT count(*) FROM migration_lock").fetchone()[0]:
+    sys.exit("error: SigNoz was stopped in the middle of a migration; wait until it is healthy and try again")
+db.close()
+PY
+    mv "${DEST}/metastore.tmp/signoz.db" "${DEST}/metastore-signoz.db"
+    rm -rf "${DEST}/metastore.tmp"
     echo "    metastore-signoz.db ($(du -h "${DEST}/metastore-signoz.db" | cut -f1))"
 else
     docker exec -e PGPASSWORD="${POSTGRES_PASSWORD}" signoz-postgres \
@@ -89,29 +130,6 @@ fi
 
 # ── ClickHouse ───────────────────────────────────────────────────────────────
 echo "==> clickhouse"
-CH="${CH_CONTAINERS[0]}"
-ch_query() {
-    docker exec "$CH" clickhouse-client \
-        --user "${CLICKHOUSE_USER}" --password "${CLICKHOUSE_PASSWORD}" \
-        --query "$1"
-}
-
-# BACKUP TO Disk() needs a disk in backups.allowed_disk. Add it at runtime if
-# the operator has not made it permanent yet.
-if ! ch_query "SELECT 1 FROM system.disks WHERE name = 'backups'" | grep -q 1; then
-    echo "    no 'backups' disk configured — adding one for this run"
-    docker exec "$CH" sh -c 'mkdir -p /var/lib/clickhouse/backups && cat > /etc/clickhouse-server/config.d/backups.xml <<XML
-<clickhouse>
-    <storage_configuration><disks><backups>
-        <type>local</type>
-        <path>/var/lib/clickhouse/backups/</path>
-    </backups></disks></storage_configuration>
-    <backups><allowed_disk>backups</allowed_disk></backups>
-</clickhouse>
-XML'
-    ch_query "SYSTEM RELOAD CONFIG"
-    echo "    (make it permanent by adding that file to ${STACK_DIR}/clickhouse/config.d/)"
-fi
 
 : > "${DEST}/MANIFEST.txt"
 {
@@ -134,8 +152,11 @@ for line in sys.stdin:
     echo "clickhouse backups:"
 } >> "${DEST}/MANIFEST.txt"
 
-for db in signoz_traces signoz_metrics signoz_logs signoz_metadata signoz_meter signoz_analytics; do
-    if ! ch_query "EXISTS DATABASE ${db}" | grep -q 1; then
+for db in signoz_traces signoz_metrics signoz_logs signoz_metadata signoz_meter signoz_analytics signoz_audit; do
+    # Assigned first, so that a failed query stops the backup rather than
+    # passing for a database that does not exist.
+    exists="$(ch_query "EXISTS DATABASE ${db}")"
+    if [ "$exists" != 1 ]; then
         echo "    ${db}: absent, skipping"
         continue
     fi

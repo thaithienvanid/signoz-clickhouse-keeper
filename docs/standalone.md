@@ -229,9 +229,8 @@ migrate sync up     schema changes that must finish before ingestion
 migrate async up    materialized views and backfills
 ```
 
-It uses the *collector* image, not `signoz-schema-migrator`. Both exist and
-both work, but the collector's `migrate` subcommands are what current SigNoz
-uses, and running one image means one version to keep straight.
+It uses the *collector* image. The separate `signoz-schema-migrator` image that
+older guides use was removed upstream in collector v0.144.16.
 
 **`otel-collector`** starts with `migrate sync check` — it refuses to ingest
 against a schema it does not understand — then runs with
@@ -257,6 +256,7 @@ Contents:
   the backend both default to that exact string.
 - `<distributed_ddl>` with cleanup, so finished DDL entries do not accumulate
   in Keeper forever.
+- The `backups` disk that `scripts/backup.sh` and `restore.sh` write through.
 - One-day TTLs on ClickHouse's own system logs, which are unbounded by default.
   Only for tables the image already enables: listing a section is enough to
   turn its table on, which is why `zookeeper_log` (two rows for every request
@@ -359,6 +359,19 @@ The double underscore is a literal `_` in the config key — SigNoz splits env
 vars on single underscores to walk the config tree. Values must be
 `scheme://host[:port]`; a bare `*` fails validation at startup. An unset value
 allows all origins.
+
+### Alerting to an internal address
+
+From v0.156.0 SigNoz refuses to create, edit or test a notification channel
+whose address is private, loopback or link-local, which covers most
+self-hosted webhooks. Existing channels keep delivering, but cannot be edited.
+To allow yours, uncomment in the `signoz` service:
+
+```yaml
+SIGNOZ_ALERTMANAGER_SIGNOZ_EGRESS_ALLOW__LIST: hooks.internal,10.0.0.0/24
+```
+
+It takes hostnames, IPs and CIDRs, comma-separated.
 
 ### Memory
 

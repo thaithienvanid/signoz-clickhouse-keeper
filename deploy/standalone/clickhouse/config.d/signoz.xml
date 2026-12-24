@@ -57,6 +57,23 @@
     </distributed_ddl>
 
     <!--
+      Where scripts/backup.sh and restore.sh put native BACKUPs. It has to be
+      here from startup: ClickHouse picks up a new disk on SYSTEM RELOAD
+      CONFIG, but reads backups.allowed_disk only once, when it starts.
+    -->
+    <storage_configuration>
+        <disks>
+            <backups>
+                <type>local</type>
+                <path>/var/lib/clickhouse/backups/</path>
+            </backups>
+        </disks>
+    </storage_configuration>
+    <backups>
+        <allowed_disk>backups</allowed_disk>
+    </backups>
+
+    <!--
       ClickHouse's own system logs are unbounded by default and on a busy
       observability box they can outgrow the telemetry they describe. One day
       of retention is plenty for debugging.
@@ -106,4 +123,10 @@
     <error_log>
         <ttl>event_date + INTERVAL 1 DAY DELETE</ttl>
     </error_log>
+    <query_metric_log>
+        <ttl>event_date + INTERVAL 1 DAY DELETE</ttl>
+    </query_metric_log>
+    <background_schedule_pool_log>
+        <ttl>event_date + INTERVAL 1 DAY DELETE</ttl>
+    </background_schedule_pool_log>
 </clickhouse>

@@ -77,6 +77,10 @@ x-signoz: &signoz
     SIGNOZ_TELEMETRYSTORE_CLICKHOUSE_CLUSTER: cluster
     SIGNOZ_SQLSTORE_PROVIDER: postgres
     SIGNOZ_SQLSTORE_POSTGRES_DSN: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?sslmode=disable
+    # SigNoz refuses to create, edit or test a notification channel whose
+    # address is private, loopback or link-local. To alert to an internal
+    # service, list its hosts, IPs or CIDRs, comma-separated:
+    #   SIGNOZ_ALERTMANAGER_SIGNOZ_EGRESS_ALLOW__LIST: hooks.internal,10.0.0.0/24
   healthcheck:
     test: ["CMD", "wget", "--spider", "-q", "http://localhost:8080/api/v1/health"]
     interval: 30s
@@ -104,6 +108,9 @@ x-collector: &collector
     LOW_CARDINAL_EXCEPTION_GROUPING: ${LOW_CARDINAL_EXCEPTION_GROUPING:-false}
     MEMORY_LIMITER_MIB: ${MEMORY_LIMITER_MIB:-1600}
     MEMORY_LIMITER_SPIKE_MIB: ${MEMORY_LIMITER_SPIKE_MIB:-320}
+    # Go does not read the container's memory limit. Without this the heap
+    # can outgrow it between two memory_limiter checks and be OOM-killed.
+    GOMEMLIMIT: ${MEMORY_LIMITER_MIB:-1600}MiB
   # The collector image is debian:bookworm-slim — no wget, no curl. Talk HTTP
   # to the health extension with bash builtins instead.
   healthcheck:
@@ -290,6 +297,13 @@ services:
     <<: *signoz
     container_name: signoz-2
     hostname: signoz-2
+    # Both backends migrate Postgres when they start. On an empty database they
+    # race to create the migration table, the loser exits, and `up` stops
+    # before the collectors and load balancer. So signoz-1 goes first.
+    depends_on:
+      postgres: {condition: service_healthy}
+      schema-migrator: {condition: service_completed_successfully}
+      signoz-1: {condition: service_healthy}
 
   # ── Ingestion tier ────────────────────────────────────────────────────────
   # Each collector holds its OpAMP session with a different backend so a single

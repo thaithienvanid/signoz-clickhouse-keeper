@@ -103,11 +103,11 @@ processors:
   # flag; drop this processor from the logs pipeline to skip that cost.
   signozlogsnormalizer: {}
 
-  # Drops anything timestamped more than 15 days ago, matching the age limit
-  # the logs and traces exporters apply today. Metrics had no limit until now.
-  # SigNoz is moving that check out of the exporters and into this processor,
-  # so it is what keeps old data out once that ships. Raise the window if you
-  # backfill older telemetry on purpose.
+  # Drops anything timestamped more than 15 days ago. From collector v0.144.16
+  # on this is the only age limit: the logs and traces exporters no longer have
+  # one. Do not remove it: a batch of logs spanning more than 100 days fails
+  # the whole insert (ClickHouse error 252, too many partitions). Raise the
+  # window if you backfill older telemetry on purpose.
   filter/drop_stale:
     error_mode: ignore
     logs:
