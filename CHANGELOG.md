@@ -75,6 +75,13 @@
   metastore copy. The disk now ships in both stacks' ClickHouse config, and
   `backup.sh` and `restore.sh` check it before they touch anything. CI now
   runs a backup and restore on every push.
+- **A standalone backup could hold an old copy of users, dashboards and
+  alerts.** SigNoz keeps recent SQLite changes in `signoz.db-wal`. Stopping it
+  normally merges them, but not always when a request is in flight, and
+  `backup.sh` copied only `signoz.db`. It now takes both, merges and checks
+  them. `restore.sh` removes a leftover `-wal`, and refuses a backup taken
+  mid-migration, on which SigNoz would never start. Older backups can be
+  affected without showing it: **take a new one.**
 - **A fresh HA stack never got past the schema migrator.** The ClickHouse nodes
   logged in to each other as `default`, a user the image removes once
   `CLICKHOUSE_USER` is set, so every query that reached another replica failed

@@ -77,6 +77,21 @@ if ls "${BACKUP_DIR}"/clickhouse/*.zip >/dev/null 2>&1; then
     done
 fi
 
+# Backups taken before 2026-12-24 could miss the newest SQLite changes. The
+# ones made mid-migration keep the migration lock, and SigNoz never starts on
+# them. Checked on a copy, because opening a database can write to it.
+if [ -f "${BACKUP_DIR}/metastore-signoz.db" ]; then
+    python3 - "${BACKUP_DIR}/metastore-signoz.db" <<'PY'
+import os, shutil, sqlite3, sys, tempfile
+with tempfile.TemporaryDirectory() as d:
+    db = sqlite3.connect(shutil.copy(sys.argv[1], os.path.join(d, "check.db")))
+    locked = db.execute("SELECT count(*) FROM migration_lock").fetchone()[0]
+    db.close()
+if locked:
+    sys.exit("error: metastore-signoz.db in this backup is an incomplete copy, taken mid-migration; nothing was changed.\nUse another backup.")
+PY
+fi
+
 # ── Metastore ────────────────────────────────────────────────────────────────
 echo "==> metastore"
 if [ "$STACK" = "standalone" ]; then
@@ -84,6 +99,10 @@ if [ "$STACK" = "standalone" ]; then
     if [ -f "$src" ]; then
         # SigNoz holds the SQLite file open, so stop it before swapping.
         docker compose -f "${STACK_DIR}/docker-compose.yaml" stop "$SIGNOZ_CONTAINER" >/dev/null
+        # A -wal left by the old database would be replayed over the new one.
+        docker run --rm --volumes-from "$SIGNOZ_CONTAINER" --entrypoint rm \
+            "$(docker inspect -f '{{.Config.Image}}' "$SIGNOZ_CONTAINER")" \
+            -f /var/lib/signoz/signoz.db-wal /var/lib/signoz/signoz.db-shm
         docker cp "$src" "${SIGNOZ_CONTAINER}:/var/lib/signoz/signoz.db"
         docker compose -f "${STACK_DIR}/docker-compose.yaml" start "$SIGNOZ_CONTAINER" >/dev/null
         echo "    signoz.db restored"

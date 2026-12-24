@@ -97,14 +97,29 @@ echo "==> metastore"
 if [ "$STACK" = "standalone" ]; then
     # SQLite cannot be copied safely from under a running writer: in WAL mode
     # the committed state is split between signoz.db and its -wal sidecar, so
-    # copying the .db alone yields a torn snapshot that may not even open.
-    # Stopping SigNoz checkpoints and closes the database first. Ingestion is
+    # copying the .db alone yields an old snapshot. Stop SigNoz first, but do
+    # not rely on that alone: a stop with a request in flight can leave the
+    # -wal behind. So take both files and merge them here. Ingestion is
     # unaffected — the collector writes to ClickHouse, not here — so the only
     # cost is a few seconds without the UI.
     echo "    stopping SigNoz briefly for a consistent SQLite snapshot"
     docker compose -f "${STACK_DIR}/docker-compose.yaml" stop "$SIGNOZ_CONTAINER" >/dev/null
-    docker cp "${SIGNOZ_CONTAINER}:/var/lib/signoz/signoz.db" "${DEST}/metastore-signoz.db"
+    copied=true
+    docker cp "${SIGNOZ_CONTAINER}:/var/lib/signoz/." "${DEST}/metastore.tmp" >/dev/null || copied=false
     docker compose -f "${STACK_DIR}/docker-compose.yaml" start "$SIGNOZ_CONTAINER" >/dev/null
+    [ "$copied" = true ] || { echo "error: could not copy the SQLite metastore" >&2; exit 1; }
+    python3 - "${DEST}/metastore.tmp/signoz.db" <<'PY'
+import sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+    sys.exit("error: the copied SQLite metastore is damaged")
+if db.execute("SELECT count(*) FROM migration_lock").fetchone()[0]:
+    sys.exit("error: SigNoz was stopped in the middle of a migration; wait until it is healthy and try again")
+db.close()
+PY
+    mv "${DEST}/metastore.tmp/signoz.db" "${DEST}/metastore-signoz.db"
+    rm -rf "${DEST}/metastore.tmp"
     echo "    metastore-signoz.db ($(du -h "${DEST}/metastore-signoz.db" | cut -f1))"
 else
     docker exec -e PGPASSWORD="${POSTGRES_PASSWORD}" signoz-postgres \
