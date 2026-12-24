@@ -31,8 +31,8 @@ STACK_DIR="deploy/${STACK}"
 [ -d "$BACKUP_DIR" ]  || { echo "error: no such backup directory '${BACKUP_DIR}'" >&2; exit 1; }
 
 case "$STACK" in
-    standalone) CH_NODES=(signoz-clickhouse); SIGNOZ_CONTAINER=signoz ;;
-    ha)         CH_NODES=(signoz-clickhouse-1 signoz-clickhouse-2 signoz-clickhouse-3); SIGNOZ_CONTAINER=signoz-1 ;;
+    standalone) CH_NODES=(signoz-clickhouse); SIGNOZ_CONTAINER=signoz; BACKENDS=(signoz) ;;
+    ha)         CH_NODES=(signoz-clickhouse-1 signoz-clickhouse-2 signoz-clickhouse-3); SIGNOZ_CONTAINER=signoz-1; BACKENDS=(signoz-1 signoz-2) ;;
     *) echo "error: unknown stack '${STACK}'" >&2; exit 1 ;;
 esac
 CH="${CH_NODES[0]}"
@@ -138,6 +138,21 @@ with zipfile.ZipFile(sys.argv[1]) as z, tarfile.open(fileobj=sys.stdout.buffer, 
         for node in "${CH_NODES[@]}"; do docker exec "$node" rm -rf "$dir"; done
     done
 fi
+
+# The metastore step restarted the backends. Done means they are back.
+echo "==> waiting for SigNoz to be healthy"
+for c in "${BACKENDS[@]}"; do
+    for _ in $(seq 90); do
+        health="$(docker inspect -f '{{.State.Health.Status}}' "$c" 2>/dev/null || true)"
+        [ "$health" = healthy ] && break
+        sleep 2
+    done
+    if [ "$health" != healthy ]; then
+        echo "error: data restored, but ${c} is '${health}' after 3 minutes; see: docker logs ${c}" >&2
+        exit 1
+    fi
+    echo "    ${c} healthy"
+done
 
 echo
 echo "restore complete."
